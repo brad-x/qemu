@@ -852,7 +852,20 @@ static inline int64_t get_clock(void)
 /*******************************************/
 /* host CPU ticks (if available) */
 
-#if defined(_ARCH_PPC64)
+#if defined(__aarch64__) && defined(__APPLE__)
+#include <mach/mach_time.h>
+
+/*
+ * The guest TSC. The hvdbt engine computes it from this counter in these
+ * steps (24 MHz to ns), so TCG and the engine agree exactly. get_clock()
+ * (CLOCK_MONOTONIC) also counts host sleep, and would differ by all of it.
+ */
+static inline int64_t cpu_get_host_ticks(void)
+{
+    return (int64_t)(mach_absolute_time() * 125 / 3);
+}
+
+#elif defined(_ARCH_PPC64)
 
 static inline int64_t cpu_get_host_ticks(void)
 {

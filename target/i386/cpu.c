@@ -51,6 +51,7 @@
 #include "system/address-spaces.h"
 #include "hw/core/boards.h"
 #include "hw/i386/sgx-epc.h"
+#include "accel/tcg/handoff.h"
 #endif
 #include "system/qtest.h"
 #include "tcg/tcg-cpu.h"
@@ -8308,6 +8309,21 @@ uint64_t x86_cpu_get_supported_feature_word(X86CPU *cpu, FeatureWord w)
             unavail = CPUID_7_0_EDX_ARCH_CAPABILITIES;
         }
         break;
+
+#ifndef CONFIG_USER_ONLY
+    case FEAT_7_1_EDX:
+        /* The external engine has neither APX's prefixes nor its registers. */
+        if (tcg_enabled() && tcg_handoff) {
+            unavail = CPUID_7_1_EDX_APXF;
+        }
+        break;
+
+    case FEAT_29_0_EBX:
+        if (tcg_enabled() && tcg_handoff) {
+            unavail = CPUID_29_0_EBX_APX_NCI_NDD_NF;
+        }
+        break;
+#endif
 
     default:
         break;
