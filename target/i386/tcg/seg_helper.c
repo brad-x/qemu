@@ -24,6 +24,9 @@
 #include "exec/helper-proto.h"
 #include "accel/tcg/cpu-ldst.h"
 #include "accel/tcg/probe.h"
+#ifndef CONFIG_USER_ONLY
+#include "accel/tcg/handoff.h"
+#endif
 #include "exec/log.h"
 #include "helper-tcg.h"
 #include "seg_helper.h"
@@ -1145,6 +1148,9 @@ void HELPER(sysret)(CPUX86State *env, int dflag)
                                DESC_S_MASK | (3 << DESC_DPL_SHIFT) |
                                DESC_W_MASK | DESC_A_MASK);
     }
+#ifndef CONFIG_USER_ONLY
+    tcg_handoff_trip_fallback(env_cpu(env));
+#endif
 }
 
 /* real mode interrupt */
@@ -1278,6 +1284,10 @@ void do_interrupt_all(X86CPU *cpu, int intno, int is_int,
                  env->vm_vmcb + offsetof(struct vmcb, control.event_inj),
                  event_inj & ~SVM_EVTINJ_VALID);
     }
+#endif
+
+#if !defined(CONFIG_USER_ONLY)
+    tcg_handoff_trip_fallback(CPU(cpu));
 #endif
 
     qemu_plugin_vcpu_interrupt_cb(CPU(cpu), last_pc);
@@ -2018,6 +2028,9 @@ void HELPER(iret_real)(CPUX86State *env, int shift)
     }
     cpu_load_eflags(env, new_eflags, eflags_mask);
     env->hflags2 &= ~HF2_NMI_MASK;
+#ifndef CONFIG_USER_ONLY
+    tcg_handoff_trip_fallback(env_cpu(env));
+#endif
 }
 
 static inline void validate_seg(CPUX86State *env, X86Seg seg_reg, int cpl)
@@ -2300,6 +2313,9 @@ void HELPER(iret_protected)(CPUX86State *env, int shift, int next_eip)
         helper_ret_protected(env, shift, 1, 0, GETPC());
     }
     env->hflags2 &= ~HF2_NMI_MASK;
+#ifndef CONFIG_USER_ONLY
+    tcg_handoff_trip_fallback(env_cpu(env));
+#endif
 }
 
 void HELPER(lret_protected)(CPUX86State *env, int shift, int addend)
@@ -2338,6 +2354,9 @@ void HELPER(sysenter)(CPUX86State *env)
                            DESC_W_MASK | DESC_A_MASK);
     env->regs[R_ESP] = env->sysenter_esp;
     env->eip = env->sysenter_eip;
+#ifndef CONFIG_USER_ONLY
+    tcg_handoff_trip_fallback(env_cpu(env));
+#endif
 }
 
 void HELPER(sysexit)(CPUX86State *env, int dflag)
@@ -2377,6 +2396,9 @@ void HELPER(sysexit)(CPUX86State *env, int dflag)
     }
     env->regs[R_ESP] = env->regs[R_ECX];
     env->eip = env->regs[R_EDX];
+#ifndef CONFIG_USER_ONLY
+    tcg_handoff_trip_fallback(env_cpu(env));
+#endif
 }
 
 target_ulong HELPER(lsl)(CPUX86State *env, target_ulong selector1)
