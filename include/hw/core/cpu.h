@@ -1159,6 +1159,14 @@ void start_exclusive(void);
 void end_exclusive(void);
 
 /**
+ * cpu_exclusive_pending:
+ *
+ * Return true while a start_exclusive() caller waits for running CPUs.
+ * An execution loop outside cpu_exec() polls it to yield in time.
+ */
+bool cpu_exclusive_pending(void);
+
+/**
  * qemu_init_vcpu:
  * @cpu: The vCPU to initialize.
  *
