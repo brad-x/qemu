@@ -22,6 +22,7 @@
 #include "qemu/target-info.h"
 #include "accel/tcg/cpu-loop.h"
 #include "accel/tcg/cpu-ops.h"
+#include "accel/tcg/handoff.h"
 #include "accel/tcg/iommu.h"
 #include "accel/tcg/probe.h"
 #include "exec/page-protection.h"
@@ -1299,11 +1300,27 @@ static void notdirty_write(CPUState *cpu, vaddr mem_vaddr, unsigned size,
                            CPUTLBEntryFull *full, uintptr_t retaddr)
 {
     ram_addr_t ram_addr = mem_vaddr + full->xlat_offset;
+    bool tracked = true;
 
     trace_memory_notdirty_write_access(mem_vaddr, ram_addr, size);
+    if (unlikely(tcg_handoff)) {
+        tracked = tcg_handoff->note_write(ram_addr, size, true);
+    }
 
     if (!physical_memory_get_dirty_flag(ram_addr, DIRTY_MEMORY_CODE)) {
-        tb_invalidate_phys_range_fast(cpu, ram_addr, size, retaddr);
+        bool no_tbs = tb_invalidate_phys_range_fast(cpu, ram_addr, size, retaddr);
+
+        /*
+         * An external engine keeps every RAM page code-clean so that TCG
+         * reports its writes. A page with no TB and nothing the engine tracks
+         * would stay clean forever, and every store to it would come here.
+         * Let it go dirty, as a page whose TBs are all gone does: the engine
+         * is told again of all pages written, and protects them again, when
+         * TCG next flushes its TLB or hands the vCPU back.
+         */
+        if (unlikely(tcg_handoff) && !tracked && no_tbs) {
+            physical_memory_set_dirty_flag(ram_addr, DIRTY_MEMORY_CODE);
+        }
     }
 
     /*
@@ -1405,7 +1422,11 @@ int probe_access_full_mmu(CPUArchState *env, vaddr addr, int size,
     /* Handle clean RAM pages.  */
     if (unlikely(flags & TLB_NOTDIRTY)) {
         int dirtysize = size == 0 ? 1 : size;
-        notdirty_write(env_cpu(env), addr, dirtysize, *pfull, 0);
+        /* A page-table write probe is not a committed store. Keep the
+         * engine's clean/write-protected tracking until a real write. */
+        if (likely(!tcg_handoff)) {
+            notdirty_write(env_cpu(env), addr, dirtysize, *pfull, 0);
+        }
         flags &= ~TLB_NOTDIRTY;
     }
 

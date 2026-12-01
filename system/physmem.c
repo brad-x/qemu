@@ -19,6 +19,7 @@
 
 #include "qemu/osdep.h"
 #include "exec/page-vary.h"
+#include "accel/tcg/handoff.h"
 #include "qapi/error.h"
 
 #include "qemu/cutils.h"
@@ -3112,6 +3113,9 @@ static void tcg_log_global_after_sync(MemoryListener *listener)
          * record/replay is enabled.
          */
         cpuas = container_of(listener, CPUAddressSpace, tcg_as_listener);
+        if (qatomic_read(&cpuas->cpu->hvdbt_active)) {
+            return;
+        }
         run_on_cpu(cpuas->cpu, do_nothing, RUN_ON_CPU_NULL);
     }
 }
@@ -3170,6 +3174,8 @@ MemoryRegion *get_system_io(void)
     return system_io;
 }
 
+const TcgHandoffOps *tcg_handoff;
+
 static void invalidate_and_set_dirty(MemoryRegion *mr, hwaddr addr,
                                      hwaddr length)
 {
@@ -3179,6 +3185,9 @@ static void invalidate_and_set_dirty(MemoryRegion *mr, hwaddr addr,
     /* We know we're only called for RAM MemoryRegions */
     assert(ramaddr != RAM_ADDR_INVALID);
     addr += ramaddr;
+    if (unlikely(tcg_handoff)) {
+        tcg_handoff->note_write(addr, length, false);
+    }
 
     /* No early return if dirty_log_mask is or becomes 0, because
      * physical_memory_set_dirty_range will still call
