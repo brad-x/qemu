@@ -190,6 +190,14 @@ void cpu_x86_update_cr0(CPUX86State *env, uint32_t new_cr0)
    the PDPT */
 void cpu_x86_update_cr3(CPUX86State *env, target_ulong new_cr3)
 {
+    /*
+     * With CR4.PCIDE, bit 63 of a MOV to CR3 asks to keep the PCID's
+     * translations; it is never stored. The TLB is not tagged by PCID,
+     * so every CR3 load still flushes it.
+     */
+    if (env->cr[4] & CR4_PCIDE_MASK) {
+        new_cr3 &= ~(1ULL << 63);
+    }
     env->cr[3] = new_cr3;
     if (env->cr[0] & CR0_PG_MASK) {
         qemu_log_mask(CPU_LOG_MMU,
@@ -210,7 +218,7 @@ void cpu_x86_update_cr4(CPUX86State *env, uint32_t new_cr4)
 #endif
     if ((new_cr4 ^ env->cr[4]) &
         (CR4_PGE_MASK | CR4_PAE_MASK | CR4_PSE_MASK |
-         CR4_SMEP_MASK | CR4_SMAP_MASK | CR4_LA57_MASK)) {
+         CR4_SMEP_MASK | CR4_SMAP_MASK | CR4_LA57_MASK | CR4_PCIDE_MASK)) {
         tlb_flush(env_cpu(env));
     }
 
