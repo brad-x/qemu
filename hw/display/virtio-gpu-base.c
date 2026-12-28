@@ -108,7 +108,9 @@ static void virtio_gpu_ui_info(void *opaque, uint32_t idx, QemuUIInfo *info)
 
     g->req_state[idx].x = info->xoff;
     g->req_state[idx].y = info->yoff;
-    g->req_state[idx].refresh_rate = info->refresh_rate;
+    /* displays such as SPICE report no rate */
+    g->req_state[idx].refresh_rate = info->refresh_rate ? info->refresh_rate
+                                                        : g->conf.refresh_rate;
     g->req_state[idx].width = info->width;
     g->req_state[idx].height = info->height;
     g->req_state[idx].width_mm = info->width_mm;
@@ -195,6 +197,11 @@ virtio_gpu_base_device_realize(DeviceState *qdev,
         return false;
     }
 
+    if (g->conf.refresh_rate && g->conf.refresh_rate < 1000) {
+        error_setg(errp, "refresh_rate is in mHz, e.g. 60000 for 60 Hz");
+        return false;
+    }
+
     g->enabled_output_bitmask = 1;
 
     g->req_state[0].width = g->conf.xres;
@@ -247,6 +254,7 @@ virtio_gpu_base_device_realize(DeviceState *qdev,
 
     g->hw_ops = &virtio_gpu_ops;
     for (i = 0; i < g->conf.max_outputs; i++) {
+        g->req_state[i].refresh_rate = g->conf.refresh_rate;
         g->scanout[i].con =
             qemu_graphic_console_create(DEVICE(g), i, &virtio_gpu_ops, g);
     }

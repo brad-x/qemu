@@ -456,6 +456,18 @@ void virtio_gpu_release_scanout_dmabuf(VirtIOGPU *g, int scanout_id)
     qemu_console_gl_release_dmabuf(scanout->con, dmabuf);
 }
 
+void virtio_gpu_cmd_disable_scanout(VirtIOGPU *g, int scanout_id)
+{
+    /*
+     * Nothing was scanned out since the reset, so virtio-vga still shows the
+     * VGA framebuffer.  Leave it: Windows' viogpu3d disables the scanout many
+     * times during boot, long before the first frame of the desktop.
+     */
+    if (g->parent_obj.enable) {
+        virtio_gpu_disable_scanout(g, scanout_id);
+    }
+}
+
 void virtio_gpu_disable_scanout(VirtIOGPU *g, int scanout_id)
 {
     struct virtio_gpu_scanout *scanout = &g->parent_obj.scanout[scanout_id];
@@ -843,7 +855,7 @@ static void virtio_gpu_set_scanout(VirtIOGPU *g,
     }
 
     if (ss.resource_id == 0) {
-        virtio_gpu_disable_scanout(g, ss.scanout_id);
+        virtio_gpu_cmd_disable_scanout(g, ss.scanout_id);
         return;
     }
 
@@ -945,7 +957,7 @@ static void virtio_gpu_set_scanout_blob(VirtIOGPU *g,
     }
 
     if (ss.resource_id == 0) {
-        virtio_gpu_disable_scanout(g, ss.scanout_id);
+        virtio_gpu_cmd_disable_scanout(g, ss.scanout_id);
         return;
     }
 
@@ -1250,6 +1262,19 @@ static void virtio_gpu_handle_cursor_cb(VirtIODevice *vdev, VirtQueue *vq)
     qemu_bh_schedule(g->cursor_bh);
 }
 
+/* Have @cmd wait for its fence */
+void virtio_gpu_queue_fence(VirtIOGPU *g, struct virtio_gpu_ctrl_command *cmd)
+{
+    QTAILQ_INSERT_TAIL(&g->fenceq, cmd, next);
+    g->inflight++;
+    if (virtio_gpu_stats_enabled(g->parent_obj.conf)) {
+        if (g->stats.max_inflight < g->inflight) {
+            g->stats.max_inflight = g->inflight;
+        }
+        trace_virtio_gpu_inc_inflight_fences(g->inflight);
+    }
+}
+
 void virtio_gpu_process_cmdq(VirtIOGPU *g)
 {
     struct virtio_gpu_ctrl_command *cmd;
@@ -1269,8 +1294,23 @@ void virtio_gpu_process_cmdq(VirtIOGPU *g)
         /* process command */
         vgc->process_cmd(g, cmd);
 
-        /* command suspended */
-        if (!cmd->finished && !(cmd->cmd_hdr.flags & VIRTIO_GPU_FLAG_FENCE)) {
+        /*
+         * A deferred command is owned by whoever deferred it, which responds
+         * and frees it once its host-side work lands.  Unlike a suspended
+         * command it must not hold up the queue behind it.
+         */
+        if (cmd->deferred) {
+            QTAILQ_REMOVE(&g->cmdq, cmd, next);
+            continue;
+        }
+
+        /*
+         * A suspended command has not registered its fence (if any) yet
+         * and must be re-processed at the cmdq head after resume, so it
+         * must not be moved to fenceq like a normal in-flight fence.
+         */
+        if (cmd->suspended ||
+            (!cmd->finished && !(cmd->cmd_hdr.flags & VIRTIO_GPU_FLAG_FENCE))) {
             trace_virtio_gpu_cmd_suspended(cmd->cmd_hdr.type);
             break;
         }
@@ -1281,14 +1321,7 @@ void virtio_gpu_process_cmdq(VirtIOGPU *g)
         }
 
         if (!cmd->finished) {
-            QTAILQ_INSERT_TAIL(&g->fenceq, cmd, next);
-            g->inflight++;
-            if (virtio_gpu_stats_enabled(g->parent_obj.conf)) {
-                if (g->stats.max_inflight < g->inflight) {
-                    g->stats.max_inflight = g->inflight;
-                }
-                trace_virtio_gpu_inc_inflight_fences(g->inflight);
-            }
+            virtio_gpu_queue_fence(g, cmd);
         } else {
             g_free(cmd);
         }
@@ -1331,9 +1364,7 @@ static void virtio_gpu_handle_ctrl(VirtIODevice *vdev, VirtQueue *vq)
 
     cmd = virtqueue_pop(vq, sizeof(struct virtio_gpu_ctrl_command));
     while (cmd) {
-        cmd->vq = vq;
-        cmd->error = 0;
-        cmd->finished = false;
+        virtio_gpu_ctrl_cmd_init(cmd, vq);
         QTAILQ_INSERT_TAIL(&g->cmdq, cmd, next);
         cmd = virtqueue_pop(vq, sizeof(struct virtio_gpu_ctrl_command));
     }
@@ -1736,12 +1767,19 @@ void virtio_gpu_device_realize(DeviceState *qdev, Error **errp)
 {
     VirtIODevice *vdev = VIRTIO_DEVICE(qdev);
     VirtIOGPU *g = VIRTIO_GPU(qdev);
+    bool have_ext_memory;
 
     if (virtio_gpu_blob_enabled(g->parent_obj.conf)) {
+#ifdef CONFIG_METAL
+        have_ext_memory = virtio_gpu_venus_enabled(g->parent_obj.conf) ||
+                          virtio_gpu_neptune_enabled(g->parent_obj.conf);
+#else
+        have_ext_memory = virtio_gpu_have_udmabuf();
+#endif
         if (!virtio_gpu_rutabaga_enabled(g->parent_obj.conf) &&
             !virtio_gpu_virgl_enabled(g->parent_obj.conf) &&
-            !virtio_gpu_have_udmabuf()) {
-            error_setg(errp, "need rutabaga or udmabuf for blob resources");
+            !have_ext_memory) {
+            error_setg(errp, "need rutabaga or ext memory for blob resources");
             return;
         }
 
@@ -1782,6 +1820,19 @@ void virtio_gpu_device_realize(DeviceState *qdev, Error **errp)
         error_setg(errp, "old virglrenderer, drm unsupported");
         return;
     #endif
+#endif
+    }
+
+    if (virtio_gpu_neptune_enabled(g->parent_obj.conf)) {
+#ifdef HAVE_VIRGL_RENDERER_NEPTUNE
+        if (!virtio_gpu_blob_enabled(g->parent_obj.conf) ||
+            !virtio_gpu_hostmem_enabled(g->parent_obj.conf)) {
+            error_setg(errp, "neptune requires enabled blob and hostmem options");
+            return;
+        }
+#else
+        error_setg(errp, "virglrenderer does not support neptune");
+        return;
 #endif
     }
 
