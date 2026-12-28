@@ -98,6 +98,12 @@ static int left_command_key_enabled = 1;
 static bool swap_opt_cmd;
 
 static bool zoom_interpolation;
+/*
+ * retina=on (the default): one guest pixel per physical pixel, so on a 2x
+ * (Retina) screen the guest shows at half size. retina=off: one guest
+ * pixel per point, scaled up by the screen's backing scale.
+ */
+static bool retina = true;
 static NSTextField *pauseLabel;
 
 static bool allow_events;
@@ -272,6 +278,12 @@ typedef NS_ENUM(NSInteger, QemuCocoaViewScanout) {
     QemuCocoaView
  ------------------------------------------------------
 */
+/* Guest pixels per point of the window (see retina) */
+static CGFloat cocoa_pixels_per_point(NSWindow *window)
+{
+    return retina ? [window backingScaleFactor] : 1.0;
+}
+
 @interface QemuCocoaView : NSView
 {
     QEMUScreen screen;
@@ -662,8 +674,8 @@ static CGEventRef handleTapEvent(CGEventTapProxy proxy, CGEventType type, CGEven
     [[self window] setContentAspectRatio:NSMakeSize(screen.width, screen.height)];
 
     if (!([[self window] styleMask] & NSWindowStyleMaskResizable)) {
-        CGFloat width = screen.width / [[self window] backingScaleFactor];
-        CGFloat height = screen.height / [[self window] backingScaleFactor];
+        CGFloat width = screen.width / cocoa_pixels_per_point([self window]);
+        CGFloat height = screen.height / cocoa_pixels_per_point([self window]);
 
         [[self window] setContentSize:NSMakeSize(width, height)];
         [[self window] center];
@@ -743,8 +755,8 @@ static CGEventRef handleTapEvent(CGEventTapProxy proxy, CGEventType type, CGEven
 
     info.xoff = 0;
     info.yoff = 0;
-    info.width = frameSize.width * [[self window] backingScaleFactor];
-    info.height = frameSize.height * [[self window] backingScaleFactor];
+    info.width = frameSize.width * cocoa_pixels_per_point([self window]);
+    info.height = frameSize.height * cocoa_pixels_per_point([self window]);
 
     qemu_console_set_ui_info(dcl.con, &info, TRUE);
 }
@@ -2631,6 +2643,10 @@ static void cocoa_display_init(DisplayState *ds, DisplayOptions *opts)
 
     zoom_interpolation = opts->u.cocoa.has_zoom_interpolation &&
                          opts->u.cocoa.zoom_interpolation;
+
+    if (opts->u.cocoa.has_retina) {
+        retina = opts->u.cocoa.retina;
+    }
 
     create_initial_menus();
     /*

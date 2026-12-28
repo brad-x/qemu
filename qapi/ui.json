@@ -1394,6 +1394,12 @@
 # @zoom-interpolation: Apply interpolation to smooth output when
 #     zoom-to-fit is enabled.  Defaults to "off".  (Since 9.0)
 #
+# @retina: Show each guest pixel as one physical pixel of a Retina
+#     (HiDPI) screen, which makes the guest look half size on a 2x
+#     screen.  When "off", a guest pixel is one point: the guest is
+#     scaled up, and the window and the display size offered to the
+#     guest are in points.  Defaults to "on".  (Since 11.1)
+#
 # Since: 7.0
 ##
 { 'struct': 'DisplayCocoa',
@@ -1402,7 +1408,8 @@
       '*full-grab': 'bool',
       '*swap-opt-cmd': 'bool',
       '*zoom-to-fit': 'bool',
-      '*zoom-interpolation': 'bool'
+      '*zoom-interpolation': 'bool',
+      '*retina': 'bool'
   } }
 
 ##
