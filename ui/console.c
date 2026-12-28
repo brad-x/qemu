@@ -308,7 +308,7 @@ static void displaychangelistener_display_console(DisplayChangeListener *dcl,
                                          con->scanout.texture.y,
                                          con->scanout.texture.width,
                                          con->scanout.texture.height,
-                                         con->scanout.texture.d3d_tex2d);
+                                         con->scanout.texture.native);
     }
 }
 
@@ -764,6 +764,40 @@ void qemu_console_update_full(QemuConsole *con)
     qemu_console_update(con, 0, 0, w, h);
 }
 
+typedef struct ScanoutChange {
+    ScanoutTextureNative native;
+    ScanoutTextureCleanup cb_cleanup;
+} ScanoutChange;
+
+#define SCANOUT_CHANGE_NONE ((ScanoutChange){ NO_NATIVE_TEXTURE })
+
+/*
+ * A native scanout texture can only be released once no listener uses it,
+ * so record it here; call scanout_change_complete() after all listeners
+ * have been updated.
+ */
+static ScanoutChange scanout_change_kind(DisplayScanout *scanout,
+                                         enum display_scanout kind)
+{
+    ScanoutChange change = SCANOUT_CHANGE_NONE;
+
+    if (scanout->kind == SCANOUT_TEXTURE && scanout->texture.cb_cleanup) {
+        change.native = scanout->texture.native;
+        change.cb_cleanup = scanout->texture.cb_cleanup;
+    }
+    scanout->kind = kind;
+
+    return change;
+}
+
+static void scanout_change_complete(ScanoutChange *change)
+{
+    if (change->native.type != SCANOUT_TEXTURE_NATIVE_TYPE_NONE &&
+        change->cb_cleanup) {
+        change->cb_cleanup(&change->native);
+    }
+}
+
 void qemu_console_set_surface(QemuConsole *con,
                              DisplaySurface *surface)
 {
@@ -787,9 +821,11 @@ void qemu_console_set_surface(QemuConsole *con,
         new_surface = qemu_create_placeholder_surface(width, height, placeholder_msg);
     }
 
+    ScanoutChange change;
+
     assert(old_surface != new_surface);
 
-    con->scanout.kind = SCANOUT_SURFACE;
+    change = scanout_change_kind(&con->scanout, SCANOUT_SURFACE);
     con->surface = new_surface;
     dpy_gfx_create_texture(con, new_surface);
     QLIST_FOREACH(dcl, &s->listeners, next) {
@@ -800,6 +836,7 @@ void qemu_console_set_surface(QemuConsole *con,
     }
     dpy_gfx_destroy_texture(con, old_surface);
     qemu_free_displaysurface(old_surface);
+    scanout_change_complete(&change);
 }
 
 bool qemu_console_check_format(QemuConsole *con,
@@ -943,9 +980,10 @@ void qemu_console_gl_scanout_disable(QemuConsole *con)
 {
     DisplayState *s = con->ds;
     DisplayChangeListener *dcl;
+    ScanoutChange change = SCANOUT_CHANGE_NONE;
 
     if (con->scanout.kind != SCANOUT_SURFACE) {
-        con->scanout.kind = SCANOUT_NONE;
+        change = scanout_change_kind(&con->scanout, SCANOUT_NONE);
     }
     QLIST_FOREACH(dcl, &s->listeners, next) {
         if (con != dcl->con) {
@@ -955,6 +993,7 @@ void qemu_console_gl_scanout_disable(QemuConsole *con)
             dcl->ops->dpy_gl_scanout_disable(dcl);
         }
     }
+    scanout_change_complete(&change);
 }
 
 void qemu_console_gl_scanout_texture(QemuConsole *con,
@@ -964,15 +1003,17 @@ void qemu_console_gl_scanout_texture(QemuConsole *con,
                                      uint32_t backing_height,
                                      uint32_t x, uint32_t y,
                                      uint32_t width, uint32_t height,
-                                     void *d3d_tex2d)
+                                     ScanoutTextureNative native,
+                                     ScanoutTextureCleanup cb_cleanup)
 {
     DisplayState *s = con->ds;
     DisplayChangeListener *dcl;
+    ScanoutChange change;
 
-    con->scanout.kind = SCANOUT_TEXTURE;
+    change = scanout_change_kind(&con->scanout, SCANOUT_TEXTURE);
     con->scanout.texture = (ScanoutTexture) {
         backing_id, backing_y_0_top, backing_width, backing_height,
-        x, y, width, height, d3d_tex2d,
+        x, y, width, height, native, cb_cleanup,
     };
     QLIST_FOREACH(dcl, &s->listeners, next) {
         if (con != dcl->con) {
@@ -983,9 +1024,10 @@ void qemu_console_gl_scanout_texture(QemuConsole *con,
                                              backing_y_0_top,
                                              backing_width, backing_height,
                                              x, y, width, height,
-                                             d3d_tex2d);
+                                             native);
         }
     }
+    scanout_change_complete(&change);
 }
 
 void qemu_console_gl_scanout_dmabuf(QemuConsole *con,
@@ -993,8 +1035,9 @@ void qemu_console_gl_scanout_dmabuf(QemuConsole *con,
 {
     DisplayState *s = con->ds;
     DisplayChangeListener *dcl;
+    ScanoutChange change;
 
-    con->scanout.kind = SCANOUT_DMABUF;
+    change = scanout_change_kind(&con->scanout, SCANOUT_DMABUF);
     con->scanout.dmabuf = dmabuf;
     QLIST_FOREACH(dcl, &s->listeners, next) {
         if (con != dcl->con) {
@@ -1004,6 +1047,7 @@ void qemu_console_gl_scanout_dmabuf(QemuConsole *con,
             dcl->ops->dpy_gl_scanout_dmabuf(dcl, dmabuf);
         }
     }
+    scanout_change_complete(&change);
 }
 
 void qemu_console_gl_cursor_dmabuf(QemuConsole *con, QemuDmaBuf *dmabuf,
@@ -1381,12 +1425,7 @@ void qemu_console_resize(QemuConsole *s, int width, int height)
 
 DisplaySurface *qemu_console_surface(QemuConsole *console)
 {
-    switch (console->scanout.kind) {
-    case SCANOUT_SURFACE:
-        return console->surface;
-    default:
-        return NULL;
-    }
+    return console->surface;
 }
 
 static QemuDisplay *dpys[DISPLAY_TYPE__MAX];

@@ -1250,8 +1250,13 @@ if get_option('attr').allowed()
 endif
 
 cocoa = dependency('appleframeworks',
-                   modules: ['Cocoa', 'CoreVideo', 'QuartzCore'],
+                   modules: ['Cocoa', 'CoreVideo', 'OpenGL', 'QuartzCore'],
                    required: get_option('cocoa'))
+# Metal scanout of virglrenderer's native textures in the Cocoa display
+metal = not_found
+if host_os == 'darwin' and cocoa.found()
+  metal = dependency('appleframeworks', modules: 'Metal', required: false)
+endif
 
 vmnet = dependency('appleframeworks', modules: 'vmnet', required: get_option('vmnet'))
 if vmnet.found() and not cc.has_header_symbol('vmnet/vmnet.h',
@@ -2545,7 +2550,14 @@ if virgl.found()
   config_host_data.set('VIRGL_VERSION_MAJOR', virgl.version().split('.')[0])
   config_host_data.set('VIRGL_VERSION_MINOR', virgl.version().split('.')[1])
   config_host_data.set('VIRGL_VERSION_MICRO', virgl.version().split('.')[2])
+  config_host_data.set('HAVE_VIRGL_RENDERER_NATIVE_SCANOUT',
+                       cc.has_function('virgl_renderer_create_handle_for_scanout',
+                                       args: '-DVIRGL_RENDERER_UNSTABLE_APIS',
+                                       prefix: '#include <virglrenderer.h>',
+                                       dependencies: virgl))
 endif
+config_host_data.set('CONFIG_EGL', opengl.found())
+config_host_data.set('CONFIG_METAL', metal.found() and opengl.found())
 config_host_data.set('CONFIG_VIRTFS', have_virtfs)
 config_host_data.set('CONFIG_VTE', vte.found())
 config_host_data.set('CONFIG_XKBCOMMON', xkbcommon.found())

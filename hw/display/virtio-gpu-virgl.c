@@ -22,7 +22,11 @@
 
 #include "ui/egl-helpers.h"
 
+#define VIRGL_RENDERER_UNSTABLE_APIS
 #include <virglrenderer.h>
+
+/* virgl_renderer_resource_info_ext version that carries native_handle */
+#define NATIVE_HANDLE_SUPPORT_VERSION (1)
 
 /*
  * VIRGL_CHECK_VERSION available since libvirglrenderer 1.0.1 and was fixed
@@ -185,8 +189,18 @@ virtio_gpu_virgl_map_resource_blob(VirtIOGPU *g,
         return -EBUSY;
     }
 
-    ret = virgl_renderer_resource_map_fixed(res->base.resource_id,
-                                            gl->hostmem_mmap + offset);
+    /*
+     * mmap(MAP_FIXED) needs a host-page-aligned address, and the guest only
+     * aligns blob offsets to 4 KiB: with 16 KiB host pages (Apple silicon)
+     * it fails with EINVAL. Use the subregion method for those.
+     */
+    if (!QEMU_IS_ALIGNED((uintptr_t)gl->hostmem_mmap + offset,
+                         qemu_real_host_page_size())) {
+        ret = -EOPNOTSUPP;
+    } else {
+        ret = virgl_renderer_resource_map_fixed(res->base.resource_id,
+                                                gl->hostmem_mmap + offset);
+    }
     switch (ret) {
     case 0:
         res->map_fixed = gl->hostmem_mmap + offset;
@@ -995,6 +1009,62 @@ static void virgl_cmd_resource_unmap_blob(VirtIOGPU *g,
     }
 }
 
+#if defined(HAVE_VIRGL_RENDERER_NATIVE_SCANOUT)
+static void virgl_scanout_native_blob_cleanup(ScanoutTextureNative *native)
+{
+    assert(native->type == SCANOUT_TEXTURE_NATIVE_TYPE_METAL);
+    virgl_renderer_release_handle_for_scanout(VIRGL_NATIVE_HANDLE_METAL_TEXTURE,
+                                              native->handle);
+}
+
+/*
+ * Show a blob scanout through a native (Metal) texture from virglrenderer
+ * instead of a dmabuf, which macOS doesn't have.
+ */
+static bool virgl_scanout_native_blob(VirtIOGPU *g,
+                                      struct virtio_gpu_set_scanout_blob *ss)
+{
+    struct virtio_gpu_scanout *scanout = &g->parent_obj.scanout[ss->scanout_id];
+    enum virgl_renderer_native_handle_type type;
+    virgl_renderer_native_handle handle;
+
+    type = virgl_renderer_create_handle_for_scanout(ss->resource_id,
+                                                    ss->width,
+                                                    ss->height,
+                                                    ss->format,
+                                                    ss->padding,
+                                                    ss->strides[0],
+                                                    ss->offsets[0],
+                                                    &handle);
+#ifdef CONFIG_METAL
+    if (type == VIRGL_NATIVE_HANDLE_METAL_TEXTURE) {
+        ScanoutTextureNative native = {
+            .type = SCANOUT_TEXTURE_NATIVE_TYPE_METAL,
+            .handle = handle,
+        };
+
+        g->parent_obj.enable = 1;
+        qemu_console_resize(scanout->con, ss->r.width, ss->r.height);
+        qemu_console_gl_scanout_texture(
+            scanout->con, 0, false,
+            ss->width, ss->height,
+            ss->r.x, ss->r.y, ss->r.width, ss->r.height,
+            native, virgl_scanout_native_blob_cleanup);
+        scanout->resource_id = ss->resource_id;
+
+        return true;
+    }
+#endif
+
+    /* don't leak the handle if its type is unknown */
+    if (type != VIRGL_NATIVE_HANDLE_NONE) {
+        virgl_renderer_release_handle_for_scanout(type, handle);
+    }
+
+    return false;
+}
+#endif
+
 static void virgl_cmd_set_scanout_blob(VirtIOGPU *g,
                                        struct virtio_gpu_ctrl_command *cmd)
 {
@@ -1025,6 +1095,12 @@ static void virgl_cmd_set_scanout_blob(VirtIOGPU *g,
                                          &cmd->error)) {
         return;
     }
+
+#if defined(HAVE_VIRGL_RENDERER_NATIVE_SCANOUT)
+    if (virgl_scanout_native_blob(g, &ss)) {
+        return;
+    }
+#endif
 
     res = virtio_gpu_virgl_find_resource(g, ss.resource_id);
     if (!res) {
@@ -1491,10 +1567,30 @@ static int virtio_gpu_virgl_init(VirtIOGPU *g)
         flags |= VIRGL_RENDERER_D3D11_SHARE_TEXTURE;
     }
 #endif
+#ifdef VIRGL_RENDERER_NATIVE_SHARE_TEXTURE
+    if (qemu_egl_angle_native_device) {
+        flags |= VIRGL_RENDERER_NATIVE_SHARE_TEXTURE;
+    }
+#endif
 #if VIRGL_VERSION_MAJOR >= 1
     if (virtio_gpu_venus_enabled(g->parent_obj.conf)) {
         flags |= VIRGL_RENDERER_VENUS | VIRGL_RENDERER_RENDER_SERVER;
     }
+#endif
+#if VIRGL_CHECK_VERSION(1, 1, 2) && defined(CONFIG_DARWIN)
+    if (flags & VIRGL_RENDERER_RENDER_SERVER) {
+        /*
+         * The render-server proxy retires fences on its own sync thread
+         * without EGL, so use async fences for Venus even without an EGL
+         * display; otherwise every guest fence wait waits for fence_poll.
+         */
+        virtio_gpu_3d_cbs.write_fence         = virgl_write_async_fence;
+        virtio_gpu_3d_cbs.write_context_fence = virgl_write_async_context_fence;
+        flags |= VIRGL_RENDERER_ASYNC_FENCE_CB;
+        flags |= VIRGL_RENDERER_THREAD_SYNC;
+    }
+#endif
+#if VIRGL_VERSION_MAJOR >= 1
     if (virtio_gpu_drm_enabled(g->parent_obj.conf)) {
         flags |= VIRGL_RENDERER_DRM;
 
