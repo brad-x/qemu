@@ -529,7 +529,16 @@ EGLDisplay qemu_egl_get_display(EGLNativeDisplayType native,
     /* In practise any EGL 1.5 implementation would support the EXT extension */
     if (epoxy_has_egl_extension(NULL, "EGL_EXT_platform_base")) {
         if (platform != 0) {
-            dpy = eglGetPlatformDisplayEXT(platform, native, NULL);
+            /*
+             * eglGetPlatformDisplayEXT() takes a void *, while
+             * EGLNativeDisplayType is only pointer-typed on window systems
+             * that define one.  Mesa's surfaceless/macOS configuration
+             * typedefs it to int, so cast via uintptr_t, which is correct
+             * either way.  clang 15 and later make -Wint-conversion an
+             * error, so this is a hard build failure there.
+             */
+            dpy = eglGetPlatformDisplayEXT(platform,
+                                           (void *)(uintptr_t)native, NULL);
         }
     }
 
