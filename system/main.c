@@ -93,6 +93,15 @@ int (*qemu_main)(void) = os_darwin_cfrunloop_main;
 
 int main(int argc, char **argv)
 {
+#ifdef __APPLE__
+    /*
+     * Use ANGLE's Metal backend rather than its OpenGL one, which sits on
+     * Apple's deprecated OpenGL; virglrenderer only shares Metal textures
+     * with the display when ANGLE runs on Metal. Must be set before any
+     * EGL display is created. An explicit setting wins.
+     */
+    setenv("ANGLE_DEFAULT_PLATFORM", "metal", 0);
+#endif
     qemu_init(argc, argv);
 
     /*

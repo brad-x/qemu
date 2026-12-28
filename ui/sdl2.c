@@ -920,6 +920,16 @@ static void sdl2_display_init(DisplayState *ds, DisplayOptions *o)
         SDL_LogSetAllPriority(SDL_LOG_PRIORITY_VERBOSE);
     }
 
+#if defined(__APPLE__) && defined(CONFIG_OPENGL)
+    /*
+     * SDL looks for libEGL.dylib/libGLESv2.dylib on the default dyld path,
+     * which does not include the prefix; point it at ANGLE for gl=es.
+     */
+    if (o->gl == DISPLAY_GL_MODE_ES) {
+        setenv("SDL_VIDEO_EGL_DRIVER", CONFIG_PREFIX "/lib/libEGL.dylib", 0);
+        setenv("SDL_VIDEO_GL_DRIVER", CONFIG_PREFIX "/lib/libGLESv2.dylib", 0);
+    }
+#endif
     if (SDL_Init(SDL_INIT_VIDEO)) {
         fprintf(stderr, "Could not initialize SDL(%s) - exiting\n",
                 SDL_GetError());
