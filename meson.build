@@ -1252,7 +1252,7 @@ endif
 cocoa = dependency('appleframeworks',
                    modules: ['Cocoa', 'CoreVideo', 'OpenGL', 'QuartzCore'],
                    required: get_option('cocoa'))
-# Metal scanout of virglrenderer's native textures in the Cocoa display
+
 # vmctl shows the VM in a window of its own: ui/vmctl.m
 vmctl_display = not_found
 if host_os == 'darwin' and pixman.found()
@@ -1260,6 +1260,7 @@ if host_os == 'darwin' and pixman.found()
                              modules: ['Foundation', 'IOSurface'])
 endif
 
+# Metal scanout of virglrenderer's native textures in the Cocoa display
 metal = not_found
 if host_os == 'darwin' and cocoa.found()
   metal = dependency('appleframeworks', modules: 'Metal', required: false)

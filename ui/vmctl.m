@@ -12,6 +12,7 @@
 
 #include "qemu/osdep.h"
 
+#import <Foundation/Foundation.h>
 #include <IOSurface/IOSurface.h>
 #include <mach/mach.h>
 #include <servers/bootstrap.h>
