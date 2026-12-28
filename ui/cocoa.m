@@ -426,24 +426,21 @@ static CGEventRef handleTapEvent(CGEventTapProxy proxy, CGEventType type, CGEven
             0, //interpolate
             kCGRenderingIntentDefault //intent
         );
-        // selective drawing code (draws only dirty rectangles) (OS X >= 10.4)
+        /*
+         * Draw only the dirty rectangles, by clipping to them and drawing the
+         * whole image. Cutting each rectangle out of the image instead rounds
+         * it to whole guest pixels while the destination stays fractional
+         * (AppKit aligns dirty rects to device pixels), so when the view is
+         * scaled (zoom-to-fit, fullscreen) every patch is resampled a little
+         * differently from its surroundings: a guest that draws its own
+         * cursor smears the screen around it.
+         */
         const NSRect *rectList;
         NSInteger rectCount;
-        int i;
-        CGImageRef clipImageRef;
-        CGRect clipRect;
 
         [self getRectsBeingDrawn:&rectList count:&rectCount];
-        for (i = 0; i < rectCount; i++) {
-            clipRect = rectList[i];
-            clipRect.origin.y = (float)h - (clipRect.origin.y + clipRect.size.height);
-            clipImageRef = CGImageCreateWithImageInRect(
-                                                        imageRef,
-                                                        clipRect
-                                                        );
-            CGContextDrawImage (viewContextRef, cgrect(rectList[i]), clipImageRef);
-            CGImageRelease (clipImageRef);
-        }
+        CGContextClipToRects(viewContextRef, (const CGRect *)rectList, rectCount);
+        CGContextDrawImage(viewContextRef, CGRectMake(0, 0, w, h), imageRef);
         CGImageRelease (imageRef);
         CGDataProviderRelease(dataProviderRef);
     }
