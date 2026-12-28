@@ -1435,6 +1435,18 @@
   'data'    : { '*grab-mod'   : 'HotKeyMod' } }
 
 ##
+# @DisplayVmctl:
+#     Options of vmctl's display.
+#
+# @socket: Path of the Unix socket on which vmctl asks for the screen.
+#
+# Since: 11.2
+##
+{ 'struct': 'DisplayVmctl',
+  'data': { 'socket': 'str' },
+  'if': 'CONFIG_VMCTL_DISPLAY' }
+
+##
 # @DisplayType:
 #     Display (user interface) type.
 #
@@ -1468,6 +1480,9 @@
 #
 # @dbus: Start a D-Bus service for the display.  (Since 7.0)
 #
+# @vmctl: Share the screen with vmctl, which shows it in a window of
+#     its own.  (Since 11.2)
+#
 # Since: 2.12
 ##
 { 'enum'    : 'DisplayType',
@@ -1480,7 +1495,8 @@
     { 'name': 'curses', 'if': 'CONFIG_CURSES' },
     { 'name': 'cocoa', 'if': 'CONFIG_COCOA' },
     { 'name': 'spice-app', 'if': 'CONFIG_SPICE' },
-    { 'name': 'dbus', 'if': 'CONFIG_DBUS_DISPLAY' }
+    { 'name': 'dbus', 'if': 'CONFIG_DBUS_DISPLAY' },
+    { 'name': 'vmctl', 'if': 'CONFIG_VMCTL_DISPLAY' }
   ]
 }
 
@@ -1517,7 +1533,8 @@
       'egl-headless': { 'type': 'DisplayEGLHeadless',
                         'if': 'CONFIG_OPENGL' },
       'dbus': { 'type': 'DisplayDBus', 'if': 'CONFIG_DBUS_DISPLAY' },
-      'sdl': { 'type': 'DisplaySDL', 'if': 'CONFIG_SDL' }
+      'sdl': { 'type': 'DisplaySDL', 'if': 'CONFIG_SDL' },
+      'vmctl': { 'type': 'DisplayVmctl', 'if': 'CONFIG_VMCTL_DISPLAY' }
   }
 }
 

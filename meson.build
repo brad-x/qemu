@@ -1253,6 +1253,13 @@ cocoa = dependency('appleframeworks',
                    modules: ['Cocoa', 'CoreVideo', 'OpenGL', 'QuartzCore'],
                    required: get_option('cocoa'))
 # Metal scanout of virglrenderer's native textures in the Cocoa display
+# vmctl shows the VM in a window of its own: ui/vmctl.m
+vmctl_display = not_found
+if host_os == 'darwin' and pixman.found()
+  vmctl_display = dependency('appleframeworks',
+                             modules: ['Foundation', 'IOSurface'])
+endif
+
 metal = not_found
 if host_os == 'darwin' and cocoa.found()
   metal = dependency('appleframeworks', modules: 'Metal', required: false)
@@ -2464,6 +2471,7 @@ config_host_data.set('CONFIG_BSD', host_os in bsd_oses)
 config_host_data.set('CONFIG_FREEBSD', host_os == 'freebsd')
 config_host_data.set('CONFIG_CAPSTONE', capstone.found())
 config_host_data.set('CONFIG_COCOA', cocoa.found())
+config_host_data.set('CONFIG_VMCTL_DISPLAY', vmctl_display.found())
 config_host_data.set('CONFIG_DARWIN', host_os == 'darwin')
 config_host_data.set('CONFIG_FDT', fdt.found())
 config_host_data.set('CONFIG_FUZZ', get_option('fuzzing'))

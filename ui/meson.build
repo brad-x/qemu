@@ -73,6 +73,7 @@ if host_os == 'linux'
   system_ss.add(files('input-linux.c', 'udmabuf.c'))
 endif
 system_ss.add(when: cocoa, if_true: [files('cocoa.m'), opengl, metal])
+system_ss.add(when: vmctl_display, if_true: [files('vmctl.m'), pixman, opengl, metal])
 
 vnc_ss = ss.source_set()
 vnc_ss.add(files(
