@@ -13,6 +13,7 @@
 #include "qapi/error.h"
 #include "qapi/qapi-type-infos-common.h"
 #include "qapi/qapi-visit-common.h"
+#include "qapi/visitor.h"
 #include "accel/accel-ops.h"
 #include "exec/cpu-common.h"
 #include "system/address-spaces.h"
@@ -26,6 +27,7 @@
 bool hvf_allowed;
 bool hvf_kernel_irqchip;
 bool hvf_nested_virt;
+uint32_t hvf_ipa_granule_size;
 static bool hvf_kernel_irqchip_override;
 
 void hvf_nested_virt_enable(bool nested_virt)
@@ -94,7 +96,7 @@ static void hvf_set_phys_mem(MemoryRegionSection *section, bool add)
     MemoryRegion *area = section->mr;
     bool writable = !area->readonly && !area->rom_device;
     hv_memory_flags_t flags;
-    uint64_t page_size = qemu_real_host_page_size();
+    uint64_t page_size = hvf_ipa_granule_size ?: qemu_real_host_page_size();
     uint64_t gpa = section->offset_within_address_space;
     uint64_t size = int128_get64(section->size);
     hv_return_t ret;
@@ -271,6 +273,32 @@ static void hvf_set_kernel_irqchip(Object *obj, int value,
     }
 }
 
+static void hvf_get_ipa_granule_size(Object *obj, Visitor *v,
+                                     const char *name, void *opaque,
+                                     Error **errp)
+{
+    uint32_t value = hvf_ipa_granule_size;
+
+    visit_type_uint32(v, name, &value, errp);
+}
+
+static void hvf_set_ipa_granule_size(Object *obj, Visitor *v,
+                                     const char *name, void *opaque,
+                                     Error **errp)
+{
+    uint32_t value;
+
+    if (!visit_type_uint32(v, name, &value, errp)) {
+        return;
+    }
+    if (value & (value - 1)) {
+        error_setg(errp, "ipa-granule-size must be a power of two");
+        return;
+    }
+
+    hvf_ipa_granule_size = value;
+}
+
 static void hvf_accel_class_init(ObjectClass *oc, const void *data)
 {
     AccelClass *ac = ACCEL_CLASS(oc);
@@ -285,6 +313,17 @@ static void hvf_accel_class_init(ObjectClass *oc, const void *data)
                                    hvf_set_kernel_irqchip);
     object_class_property_set_description(oc, "kernel-irqchip",
         "Configure HVF irqchip");
+
+    /*
+     * The guest's stage-2 page size. Apple silicon defaults to 16 KiB;
+     * 4 KiB lets 4 KiB-aligned regions, such as virtio-gpu blob mappings
+     * (Venus), be mapped into the guest.
+     */
+    object_class_property_add(oc, "ipa-granule-size", "uint32",
+        &uint32_type_info, hvf_get_ipa_granule_size, hvf_set_ipa_granule_size,
+        NULL, NULL);
+    object_class_property_set_description(oc, "ipa-granule-size",
+        "Size of a single guest page (4096 or 16384; default: host page size)");
 }
 
 static const TypeInfo hvf_accel_type = {
