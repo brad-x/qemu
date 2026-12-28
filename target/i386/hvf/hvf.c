@@ -124,6 +124,7 @@ static bool ept_emulation_fault(CPUState *cs, uint64_t gpa, uint64_t ept_qual)
     bool read, write;
     MemoryRegion *mr;
     hwaddr gpa_page = gpa & qemu_real_host_page_mask();
+    hwaddr len = qemu_real_host_page_size();
     hwaddr xlat;
 
     /* EPT fault on an instruction fetch doesn't make sense here */
@@ -139,7 +140,7 @@ static bool ept_emulation_fault(CPUState *cs, uint64_t gpa, uint64_t ept_qual)
     }
 
     mr = address_space_translate(cpu_get_address_space(cs, X86ASIdx_MEM),
-                                 gpa_page, &xlat, NULL, write,
+                                 gpa_page, &xlat, &len, write,
                                  MEMTXATTRS_UNSPECIFIED);
 
     /* Handle dirty page logging for ram. */
@@ -164,7 +165,13 @@ static bool ept_emulation_fault(CPUState *cs, uint64_t gpa, uint64_t ept_qual)
         !(read && memory_region_is_romd(mr))) {
         return true;
     }
-    return false;
+
+    /*
+     * hvf_set_phys_mem() does not map RAM that shares its page with something
+     * else, such as the TPM's physical presence interface.  Retrying would
+     * fault for ever.
+     */
+    return len < qemu_real_host_page_size();
 }
 
 void hvf_arch_vcpu_destroy(CPUState *cpu)
