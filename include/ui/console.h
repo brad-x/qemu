@@ -227,6 +227,11 @@ typedef struct DisplayChangeListenerOps {
     void (*dpy_cursor_define)(DisplayChangeListener *dcl,
                               QEMUCursor *cursor);
 
+    /* Optional coroutine callback, returning an owned CPU-readable surface. */
+    DisplaySurface *(*dpy_gl_capture)(DisplayChangeListener *dcl,
+                                      const ScanoutTexture *texture,
+                                      Error **errp);
+
     /* required if GL */
     void (*dpy_gl_scanout_disable)(DisplayChangeListener *dcl);
     /* required if GL */
@@ -405,6 +410,8 @@ void qemu_console_set_window_id(QemuConsole *con, int window_id);
 
 void qemu_console_resize(QemuConsole *con, int width, int height);
 DisplaySurface *qemu_console_surface(QemuConsole *con);
+pixman_image_t *coroutine_fn qemu_console_capture(QemuConsole *con,
+                                                 Error **errp);
 void coroutine_fn qemu_console_co_wait_update(QemuConsole *con);
 
 /* console-gl.c */

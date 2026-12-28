@@ -1428,6 +1428,34 @@ DisplaySurface *qemu_console_surface(QemuConsole *console)
     return console->surface;
 }
 
+pixman_image_t *coroutine_fn qemu_console_capture(QemuConsole *con, Error **errp)
+{
+    DisplayChangeListener *dcl;
+
+    if (con->scanout.kind == SCANOUT_TEXTURE) {
+        QLIST_FOREACH(dcl, &con->ds->listeners, next) {
+            if (dcl->con == con && dcl->ops->dpy_gl_capture) {
+                ScanoutTexture texture = con->scanout.texture;
+                DisplaySurface *capture =
+                    dcl->ops->dpy_gl_capture(dcl, &texture, errp);
+                if (!capture) {
+                    return NULL;
+                }
+                pixman_image_t *image = pixman_image_ref(capture->image);
+                qemu_free_displaysurface(capture);
+                return image;
+            }
+        }
+    }
+
+    DisplaySurface *surface = qemu_console_surface(con);
+    if (!surface) {
+        error_setg(errp, "no surface");
+        return NULL;
+    }
+    return pixman_image_ref(surface->image);
+}
+
 static QemuDisplay *dpys[DISPLAY_TYPE__MAX];
 
 void qemu_display_register(QemuDisplay *ui)
