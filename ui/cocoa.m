@@ -724,6 +724,15 @@ static CGEventRef handleTapEvent(CGEventTapProxy proxy, CGEventType type, CGEven
     NSUInteger modifiers = [event modifierFlags];
 
     /*
+     * cocoa_display_cleanup() frees the keyboard state, but AppKit keeps
+     * delivering events until exit() has run every exit handler, which can
+     * take seconds (an accelerator saving a cache, say).
+     */
+    if (!kbd) {
+        return false;
+    }
+
+    /*
      * Check -[NSEvent modifierFlags] here.
      *
      * There is a NSEventType for an event notifying the change of
@@ -1107,7 +1116,9 @@ static CGEventRef handleTapEvent(CGEventTapProxy proxy, CGEventType type, CGEven
 - (void) raiseAllKeys
 {
     with_bql(^{
-        qkbd_state_lift_all_keys(kbd);
+        if (kbd) {
+            qkbd_state_lift_all_keys(kbd);
+        }
     });
 }
 
