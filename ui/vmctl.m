@@ -30,6 +30,7 @@
 #include "qemu/timer.h"
 #include "qapi/error.h"
 #include "system/system.h"
+#include "ui/clipboard.h"
 #include "ui/console.h"
 #include "ui/input.h"
 #include "ui/kbd-state.h"
@@ -75,6 +76,8 @@ typedef struct VmctlDisplay {
     QEMUCursor *cursor;
     int cursor_x, cursor_y;
     bool cursor_visible;
+    QemuClipboardPeer clipboard;
+    bool shares_clipboard;
 
     char *path;
     int listener;
@@ -247,6 +250,69 @@ static void mouse_mode_changed(Notifier *notifier, void *data)
     VmctlDisplay *d = container_of(notifier, VmctlDisplay, mouse_mode);
 
     SEND(d, VMCTL_MOUSE_MODE, qemu_input_is_absolute(d->dcl.con));
+}
+
+/* ---- Clipboard ---- */
+
+/* Something was copied, or the text we asked for is here. */
+static void clipboard_changed(Notifier *notifier, void *data)
+{
+    VmctlDisplay *d = container_of(notifier, VmctlDisplay, clipboard.notifier);
+    QemuClipboardNotify *notify = data;
+    QemuClipboardInfo *info = notify->info;
+    QemuClipboardContent *text;
+
+    if (notify->type != QEMU_CLIPBOARD_UPDATE_INFO || !d->shares_clipboard ||
+        info->owner == &d->clipboard ||
+        info->selection != QEMU_CLIPBOARD_SELECTION_CLIPBOARD) {
+        return;
+    }
+    text = &info->types[QEMU_CLIPBOARD_TYPE_TEXT];
+    if (!text->available) {
+        return;
+    }
+    if (!text->data) {
+        qemu_clipboard_request(info, QEMU_CLIPBOARD_TYPE_TEXT);
+    } else if (text->size <= VMCTL_MAX_CLIPBOARD) {
+        send_message(d, VMCTL_GUEST_CLIPBOARD, NULL, 0, text->data, text->size);
+    }
+}
+
+/* The guest wants what we have offered. */
+static void clipboard_requested(QemuClipboardInfo *info, QemuClipboardType type)
+{
+    VmctlDisplay *d = container_of(info->owner, VmctlDisplay, clipboard);
+
+    if (type == QEMU_CLIPBOARD_TYPE_TEXT) {
+        send_message(d, VMCTL_CLIPBOARD_REQUEST, NULL, 0, NULL, 0);
+    }
+}
+
+static void share_clipboard(VmctlDisplay *d, bool shared, bool has_text)
+{
+    d->shares_clipboard = shared;
+    if (shared && has_text) {
+        g_autoptr(QemuClipboardInfo) info =
+            qemu_clipboard_info_new(&d->clipboard,
+                                    QEMU_CLIPBOARD_SELECTION_CLIPBOARD);
+
+        info->types[QEMU_CLIPBOARD_TYPE_TEXT].available = true;
+        qemu_clipboard_update(info);
+    } else {
+        qemu_clipboard_peer_release(&d->clipboard,
+                                    QEMU_CLIPBOARD_SELECTION_CLIPBOARD);
+    }
+}
+
+static void clipboard_text(VmctlDisplay *d, const uint8_t *text, size_t size)
+{
+    QemuClipboardInfo *info =
+        qemu_clipboard_info(QEMU_CLIPBOARD_SELECTION_CLIPBOARD);
+
+    if (size && info && info->owner == &d->clipboard) {
+        qemu_clipboard_set_data(&d->clipboard, info, QEMU_CLIPBOARD_TYPE_TEXT,
+                                size, text, true);
+    }
 }
 
 /* ---- Buffers ---- */
@@ -905,6 +971,7 @@ static void disconnect_app(VmctlDisplay *d)
     close(d->app);
     d->app = -1;
     d->greeted = false;
+    share_clipboard(d, false, false);
     g_byte_array_set_size(d->received, 0);
     g_byte_array_set_size(d->unsent, 0);
     if (d->app_port) {
@@ -986,7 +1053,7 @@ static bool handle_message(VmctlDisplay *d, uint32_t type,
     static const uint8_t counts[] = {
         [VMCTL_FRAME_DONE] = 2, [VMCTL_KEY] = 2, [VMCTL_BUTTON] = 2,
         [VMCTL_MOVE_TO] = 4, [VMCTL_MOVE_BY] = 2, [VMCTL_WINDOW] = 5,
-        [VMCTL_RELEASE_KEYS] = 0,
+        [VMCTL_RELEASE_KEYS] = 0, [VMCTL_CLIPBOARD] = 2,
     };
     QemuConsole *con = d->dcl.con;
     uint32_t v[5] = { 0 };
@@ -996,6 +1063,10 @@ static bool handle_message(VmctlDisplay *d, uint32_t type,
     }
     if (!d->greeted) {
         return false;
+    }
+    if (type == VMCTL_CLIPBOARD_TEXT) {
+        clipboard_text(d, data, size);
+        return true;
     }
     if (type >= ARRAY_SIZE(counts)) {
         return true;            /* from a newer app */
@@ -1035,6 +1106,9 @@ static bool handle_message(VmctlDisplay *d, uint32_t type,
     case VMCTL_WINDOW:
         window_changed(d, v);
         break;
+    case VMCTL_CLIPBOARD:
+        share_clipboard(d, v[0], v[1]);
+        break;
     case VMCTL_RELEASE_KEYS:
         qkbd_state_lift_all_keys(d->keyboard);
         break;
@@ -1061,7 +1135,8 @@ static void app_is_readable(void *opaque)
     while (d->received->len - used >= sizeof(VmctlHeader)) {
         VmctlHeader header;
         memcpy(&header, d->received->data + used, sizeof(header));
-        if (header.size > MAX_MESSAGE) {
+        if (header.size > (header.type == VMCTL_CLIPBOARD_TEXT ?
+                           VMCTL_MAX_CLIPBOARD : MAX_MESSAGE)) {
             disconnect_app(d);
             return;
         }
@@ -1166,6 +1241,10 @@ static void vmctl_init(DisplayState *ds, DisplayOptions *options)
     d->mouse_mode.notify = mouse_mode_changed;
     qemu_add_mouse_mode_change_notifier(&d->mouse_mode);
     qemu_console_register_listener(d->dcl.con, &d->dcl, d->dcl.ops);
+    d->clipboard.name = "vmctl";
+    d->clipboard.notifier.notify = clipboard_changed;
+    d->clipboard.request = clipboard_requested;
+    qemu_clipboard_peer_register(&d->clipboard);
     listen_for_apps(d);
 }
 
