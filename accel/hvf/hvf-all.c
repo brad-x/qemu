@@ -188,9 +188,19 @@ static void hvf_log_clear(MemoryListener *listener,
      * The dirty page bits within section are being cleared.
      * Some number of those pages may have been dirtied and
      * the write permission enabled.  Reset the range read-only.
+     *
+     * The section is cut to the range being cleared, which need not end at a
+     * page: the VGA device asks for just the bytes on screen.  Include all
+     * pages that the range touches.  They belong to the same memory region,
+     * as hvf_log_start() only takes whole pages.
      */
-    hvf_protect_clean_range(section->offset_within_address_space,
-                            int128_get64(section->size));
+    uint64_t page_size = qemu_real_host_page_size();
+    hwaddr start = section->offset_within_address_space;
+    hwaddr end = start + int128_get64(section->size);
+
+    start = QEMU_ALIGN_DOWN(start, page_size);
+    end = QEMU_ALIGN_UP(end, page_size);
+    hvf_protect_clean_range(start, end - start);
 }
 
 static void hvf_region_add(MemoryListener *listener,
