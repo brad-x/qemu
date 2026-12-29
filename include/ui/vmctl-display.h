@@ -15,6 +15,10 @@
  * QEMU draws only into surfaces the app isn't showing: a surface is the
  * app's from VMCTL_FRAME until the app returns it with VMCTL_FRAME_DONE.
  *
+ * The clipboard is shared for as long as the app says so, which it does while
+ * its window is in front. Either side ignores messages it doesn't know, so the
+ * two needn't be of the same age.
+ *
  * vmctl's side is QEMUDisplayConnection.swift: change both together.
  */
 #ifndef VMCTL_DISPLAY_H
@@ -40,6 +44,8 @@ enum {
     VMCTL_MOVE_BY,      /* x, y */
     VMCTL_WINDOW,       /* width, height in pixels; in mm; refresh in mHz */
     VMCTL_RELEASE_KEYS,
+    VMCTL_CLIPBOARD,    /* shared now; the Mac's has text for the guest */
+    VMCTL_CLIPBOARD_TEXT, /* the Mac's text in UTF-8, only when asked for */
 };
 
 /* From QEMU */
@@ -50,6 +56,11 @@ enum {
     VMCTL_CURSOR,        /* width, height, hot x, hot y, then BGRA pixels */
     VMCTL_CURSOR_AT,     /* x, y, visible */
     VMCTL_MOUSE_MODE,    /* 1: positions (VMCTL_MOVE_TO), 0: movements */
+    VMCTL_CLIPBOARD_REQUEST, /* the guest wants the Mac's text */
+    VMCTL_GUEST_CLIPBOARD,   /* text that was copied in the guest, in UTF-8 */
 };
+
+/* The guest's agent can't take much more */
+#define VMCTL_MAX_CLIPBOARD 1000000
 
 #endif
