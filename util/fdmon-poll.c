@@ -6,6 +6,10 @@
  */
 
 #include "qemu/osdep.h"
+#ifdef CONFIG_DARWIN
+#include <poll.h>
+#include "qemu/timer.h"
+#endif
 #include "aio-posix.h"
 #include "qemu/rcu_queue.h"
 
@@ -81,7 +85,22 @@ static int fdmon_poll_wait(AioContext *ctx, AioHandlerList *ready_list,
         return ctx->fdmon_ops->wait(ctx, ready_list, timeout);
     }
 
+#ifdef CONFIG_DARWIN
+    /*
+     * qemu_poll_ns() ends up in select() here, and macOS can lose a wakeup
+     * when two threads wait for the same file descriptor with it. That happens
+     * when a vCPU thread waits for a block request while the main loop, which
+     * has given up the BQL, waits for the same AioContext. The vCPU would wait
+     * forever, with the BQL. poll() hasn't shown the problem, but don't rely
+     * on it: look again after a second. Callers wait in a loop.
+     */
+    if (timeout < 0 || timeout > NANOSECONDS_PER_SECOND) {
+        timeout = NANOSECONDS_PER_SECOND;
+    }
+    ret = poll((struct pollfd *)pollfds, npfd, qemu_timeout_ns_to_ms(timeout));
+#else
     ret = qemu_poll_ns(pollfds, npfd, timeout);
+#endif
     if (ret > 0) {
         int i;
 
