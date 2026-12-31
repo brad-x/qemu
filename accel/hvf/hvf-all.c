@@ -18,6 +18,7 @@
 #include "exec/cpu-common.h"
 #include "system/address-spaces.h"
 #include "system/memory.h"
+#include "system/ramblock.h"
 #include "system/hvf.h"
 #include "system/hvf_int.h"
 #include "hw/core/cpu.h"
@@ -225,6 +226,31 @@ static MemoryListener hvf_memory_listener = {
     .log_clear = hvf_log_clear,
 };
 
+static void *hvf_ram_alloc(size_t size)
+{
+    void *ptr = NULL;
+
+    /* From macOS 12.1 on an Apple silicon Mac, 12.0 on an Intel one */
+    if (__builtin_available(macOS 12.1, *)) {
+        if (hv_vm_allocate(&ptr, size, HV_ALLOCATE_DEFAULT) == HV_SUCCESS) {
+            return ptr;
+        }
+    }
+    return NULL;
+}
+
+static void hvf_ram_free(void *ptr, size_t size)
+{
+    if (__builtin_available(macOS 12.1, *)) {
+        hv_vm_deallocate(ptr, size);
+    }
+}
+
+static const RAMBlockAllocator hvf_ram_allocator = {
+    .alloc = hvf_ram_alloc,
+    .free = hvf_ram_free,
+};
+
 static int hvf_accel_init(AccelState *as, MachineState *ms)
 {
     hv_return_t ret;
@@ -261,6 +287,7 @@ static int hvf_accel_init(AccelState *as, MachineState *ms)
     QTAILQ_INIT(&s->hvf_sw_breakpoints);
 
     hvf_state = s;
+    ram_block_allocator = &hvf_ram_allocator;
     memory_listener_register(&hvf_memory_listener, &address_space_memory);
 
     return hvf_arch_init();

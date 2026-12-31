@@ -22,6 +22,28 @@
 #define TYPE_RAM_BLOCK_ATTRIBUTES "ram-block-attributes"
 OBJECT_DECLARE_SIMPLE_TYPE(RamBlockAttributes, RAM_BLOCK_ATTRIBUTES)
 
+/*
+ * RAMBlockAllocator: where private guest RAM comes from, if not from
+ * qemu_anon_ram_alloc.
+ *
+ * The physical footprint of a process, the figure that Activity Monitor shows,
+ * is wrong for ordinary anonymous memory that a guest uses: on an Apple silicon
+ * Mac a page that QEMU has touched too counts twice, and on an Intel one a page
+ * that only the guest has touched doesn't count. Memory from the hypervisor
+ * counts once on both. Whatever maps guest RAM with Hypervisor.framework
+ * therefore sets ram_block_allocator before the machine creates its RAM.
+ *
+ * @alloc: returns zeroed memory aligned to the host's page size, or NULL to
+ *         have the usual kind. @size is a multiple of the host's page size.
+ * @free: gives memory from @alloc back
+ */
+typedef struct RAMBlockAllocator {
+    void *(*alloc)(size_t size);
+    void (*free)(void *ptr, size_t size);
+} RAMBlockAllocator;
+
+extern const RAMBlockAllocator *ram_block_allocator;
+
 struct RAMBlock {
     struct rcu_head rcu;
     struct MemoryRegion *mr;
@@ -40,6 +62,8 @@ struct RAMBlock {
     Error *cpr_blocker;
     int fd;
     uint64_t fd_offset;
+    /* @host is from ram_block_allocator */
+    bool host_from_allocator;
     /*
      * When RAM_GUEST_MEMFD_PRIVATE flag is set, this ramblock can have
      * private pages backed by guest_memfd_private specified, while shared
