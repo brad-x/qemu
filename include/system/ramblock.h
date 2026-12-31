@@ -26,12 +26,12 @@ OBJECT_DECLARE_SIMPLE_TYPE(RamBlockAttributes, RAM_BLOCK_ATTRIBUTES)
  * RAMBlockAllocator: where private guest RAM comes from, if not from
  * qemu_anon_ram_alloc.
  *
- * macOS charges a page of ordinary anonymous memory to the process once for
- * QEMU's mapping of it and once more for the guest's, so a guest's RAM counts
- * twice in the process's physical footprint, the figure that Activity Monitor
- * shows. Memory from the hypervisor counts once. Whatever maps guest RAM with
- * Hypervisor.framework therefore sets ram_block_allocator before the machine
- * creates its RAM.
+ * The physical footprint of a process, the figure that Activity Monitor shows,
+ * is wrong for ordinary anonymous memory that a guest uses: on an Apple silicon
+ * Mac a page that QEMU has touched too counts twice, and on an Intel one a page
+ * that only the guest has touched doesn't count. Memory from the hypervisor
+ * counts once on both. Whatever maps guest RAM with Hypervisor.framework
+ * therefore sets ram_block_allocator before the machine creates its RAM.
  *
  * @alloc: returns zeroed memory aligned to the host's page size, or NULL to
  *         have the usual kind. @size is a multiple of the host's page size.
