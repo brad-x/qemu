@@ -36,6 +36,7 @@
 #include "system/cpus.h"
 #include "system/memory.h"
 #include "system/physmem.h"
+#include "system/ramblock.h"
 #include "system/runstate.h"
 #include "system/tcg.h"
 #include "tcg/helper-tcg.h"
@@ -46,6 +47,7 @@
 #include "hvdbt-write-span.h"
 #ifdef __APPLE__
 #include <pthread/qos.h>
+#include <Hypervisor/Hypervisor.h>
 #endif
 
 #define HIGH_RAM (1ULL << 32)
@@ -3187,6 +3189,32 @@ static const TcgHandoffOps hvdbt_ops = {
     .deliver_pending_irq = hvdbt_deliver_pending_irq,
 };
 
+/* The engine maps guest RAM into a VM of its own: see RAMBlockAllocator */
+static void *hvdbt_ram_alloc(size_t size)
+{
+    void *ptr = NULL;
+
+    /* From macOS 12.1 on an Apple silicon Mac, 12.0 on an Intel one */
+    if (__builtin_available(macOS 12.1, *)) {
+        if (hv_vm_allocate(&ptr, size, HV_ALLOCATE_DEFAULT) == HV_SUCCESS) {
+            return ptr;
+        }
+    }
+    return NULL;
+}
+
+static void hvdbt_ram_free(void *ptr, size_t size)
+{
+    if (__builtin_available(macOS 12.1, *)) {
+        hv_vm_deallocate(ptr, size);
+    }
+}
+
+static const RAMBlockAllocator hvdbt_ram_allocator = {
+    .alloc = hvdbt_ram_alloc,
+    .free = hvdbt_ram_free,
+};
+
 static void __attribute__((constructor)) hvdbt_init(void)
 {
     const char *on = getenv("LC_HVDBT");
@@ -3194,6 +3222,7 @@ static void __attribute__((constructor)) hvdbt_init(void)
     if (on && !strcmp(on, "1")) {
         hv.boot_t0_ns = g_get_monotonic_time() * 1000LL;
         tcg_handoff = &hvdbt_ops;
+        ram_block_allocator = &hvdbt_ram_allocator;
         /*
          * The engine's second translation tier, which optimises hot loops, is off unless LC_HVDBT_T2=1. With it on, the first tier
          * cuts its blocks at inner loops and looks further ahead, which costs more than the optimised loops give back: Linux
