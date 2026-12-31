@@ -847,6 +847,12 @@ static void vmctl_gl_update(DisplayChangeListener *dcl,
 {
     VmctlDisplay *d = container_of(dcl, VmctlDisplay, dcl);
 
+    /*
+     * Send off what the guest has drawn, even if nobody watches. A guest that
+     * only copies to its screen, such as a text console, never does it itself,
+     * and each of its updates would keep a buffer of the screen's size.
+     */
+    glFlush();
     d->dirty = true;
     present(d);
 }
