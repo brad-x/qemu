@@ -53,6 +53,7 @@
 #include "qemu/log.h"
 #include "qemu/memalign.h"
 #include "qemu/memfd.h"
+#include "qemu/mprotect.h"
 #include "system/memory.h"
 #include "system/memory_cached.h"
 #include "system/ioport.h"
@@ -2192,11 +2193,17 @@ const RAMBlockAllocator *ram_block_allocator;
 static void *ram_block_alloc_host(RAMBlock *block, bool shared, bool noreserve)
 {
     if (ram_block_allocator && !shared) {
-        void *host = ram_block_allocator->alloc(block->max_length);
+        /* As in qemu_ram_mmap(): a write past the end must not go unnoticed */
+        const size_t guard = qemu_real_host_page_size();
+        void *host = ram_block_allocator->alloc(block->max_length + guard);
 
+        if (host && qemu_mprotect_none(host + block->max_length, guard)) {
+            ram_block_allocator->free(host, block->max_length + guard);
+            host = NULL;
+        }
         if (host) {
             block->host_from_allocator = true;
-            block->mr->align = qemu_real_host_page_size();
+            block->mr->align = guard;
             return host;
         }
     }
@@ -2207,7 +2214,8 @@ static void *ram_block_alloc_host(RAMBlock *block, bool shared, bool noreserve)
 static void ram_block_free_host(RAMBlock *block)
 {
     if (block->host_from_allocator) {
-        ram_block_allocator->free(block->host, block->max_length);
+        ram_block_allocator->free(block->host, block->max_length +
+                                               qemu_real_host_page_size());
     } else {
         qemu_anon_ram_free(block->host, block->max_length);
     }
