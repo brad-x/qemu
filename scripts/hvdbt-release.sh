@@ -10,7 +10,7 @@ file=$folder/qemu-${tag#v}.patch
 
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "commit your changes first" >&2; exit 1; }
 git merge-base --is-ancestor "$upstream" HEAD || { echo "this branch isn't on $upstream" >&2; exit 1; }
-{ echo "QEMU ${upstream#v} with the changes of $tag, https://git.brad-x.com/brad/qemu"; echo
+{ echo "QEMU ${upstream#v} with the changes of $tag, https://github.com/brad-x/qemu"; echo
   git log --reverse --format='  %s' "$upstream..HEAD" -- . ':!HVDBT.md' ':!scripts/hvdbt-release.sh'; echo
   git -c core.abbrev=10 diff --no-ext-diff --no-renames "$upstream" HEAD -- . ':!HVDBT.md' ':!scripts/hvdbt-release.sh'; } > "$file"
 

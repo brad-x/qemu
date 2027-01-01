@@ -1,6 +1,6 @@
 # QEMU for vmctl and the qemu-hvdbt packages
 
-QEMU with the changes that [vmctl](https://git.brad-x.com/brad/vmctl), the MacPorts port and the Homebrew formula `qemu-hvdbt` use: the hand-off to the [HybridHypervisor](https://git.brad-x.com/brad/HybridHypervisor) x86 engine, 3D on macOS, and fixes. Many of the macOS changes come from [UTM's QEMU](https://github.com/utmapp/qemu); the commits say which.
+QEMU with the changes that [vmctl](https://github.com/brad-x/vmctl), the MacPorts port and the Homebrew formula `qemu-hvdbt` use: the hand-off to the [HybridHypervisor](https://github.com/brad-x/HybridHypervisor) x86 engine, 3D on macOS, and fixes. Many of the macOS changes come from [UTM's QEMU](https://github.com/utmapp/qemu); the commits say which.
 
 - Each QEMU version has a branch, such as `hvdbt-11.2`, which starts at QEMU's tag. Every commit after it is one change.
 - A release is a tag such as `v11.2.0-hvdbt.1`, with one patch file. The packages apply it to the official archive from qemu.org, because an archive made by git lacks parts that QEMU's own has.
